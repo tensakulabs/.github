@@ -1,0 +1,114 @@
+name: Homebrew Bump (Reusable)
+
+# Downloads release archives, computes SHA256s, and updates the formula
+# in tensakulabs/homebrew-tap.
+#
+# Usage from another repo:
+#   uses: tensakulabs/.github/.github/workflows/homebrew-bump.yml@main
+#   with:
+#     formula_name: claude-code-swap
+#     repo: tensakulabs/claude-code-swap
+#     version: 0.3.0
+#     archives: '["ccs-macos-aarch64.tar.gz","ccs-macos-x86_64.tar.gz","ccs-linux-x86_64.tar.gz"]'
+#   secrets:
+#     tap_token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+#
+# The archives array must be in the same order as sha256 entries in the formula.
+
+on:
+  workflow_call:
+    inputs:
+      formula_name:
+        description: "Formula filename without .rb (e.g. claude-code-swap)"
+        type: string
+        required: true
+      repo:
+        description: "Source repo (e.g. tensakulabs/claude-code-swap)"
+        type: string
+        required: true
+      version:
+        description: "Version without v prefix (e.g. 0.3.0)"
+        type: string
+        required: true
+      archives:
+        description: "JSON array of archive filenames in the same order as sha256 entries in the formula"
+        type: string
+        required: true
+    secrets:
+      tap_token:
+        description: "PAT with write access to tensakulabs/homebrew-tap"
+        required: true
+
+jobs:
+  bump:
+    name: Bump ${{ inputs.formula_name }} to v${{ inputs.version }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: tensakulabs/homebrew-tap
+          token: ${{ secrets.tap_token }}
+
+      - name: Compute SHA256s and update formula
+        env:
+          FORMULA_NAME: ${{ inputs.formula_name }}
+          REPO: ${{ inputs.repo }}
+          VERSION: ${{ inputs.version }}
+          ARCHIVES: ${{ inputs.archives }}
+        run: |
+          python3 << 'EOF'
+          import os, re, hashlib, urllib.request, json
+
+          formula_path = f"Formula/{os.environ['FORMULA_NAME']}.rb"
+          version     = os.environ['VERSION']
+          repo        = os.environ['REPO']
+          archives    = json.loads(os.environ['ARCHIVES'])
+          base_url    = f"https://github.com/{repo}/releases/download/v{version}"
+
+          # Download each archive and compute SHA256 in order
+          shas = []
+          for archive in archives:
+              url = f"{base_url}/{archive}"
+              print(f"Downloading {url} ...")
+              with urllib.request.urlopen(url) as r:
+                  data = r.read()
+              sha = hashlib.sha256(data).hexdigest()
+              shas.append(sha)
+              print(f"  {sha}")
+
+          formula = open(formula_path).read()
+
+          # Update version field (e.g. version "0.2.0" → version "0.3.0")
+          formula = re.sub(r'version "[^"]*"', f'version "{version}"', formula)
+
+          # Update sha256 values in appearance order
+          idx = [0]
+          def replace_sha(m):
+              sha = shas[idx[0]]
+              idx[0] += 1
+              return f'sha256 "{sha}"'
+          formula = re.sub(r'sha256 "[^"]*"', replace_sha, formula)
+
+          # Update hardcoded version strings in download URLs
+          # e.g. /download/v0.22.2/ → /download/v0.3.0/
+          formula = re.sub(
+              r'(releases/download/v)[0-9]+\.[0-9]+\.[0-9]+(/)',
+              lambda m: f'{m.group(1)}{version}{m.group(2)}',
+              formula
+          )
+
+          open(formula_path, 'w').write(formula)
+          print(f"\nUpdated {formula_path} to v{version}")
+          EOF
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "Formula/${{ inputs.formula_name }}.rb"
+          if git diff --staged --quiet; then
+            echo "No changes to formula, skipping commit"
+          else
+            git commit -m "chore: bump ${{ inputs.formula_name }} to v${{ inputs.version }}"
+            git push
+          fi

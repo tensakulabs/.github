@@ -1,0 +1,72 @@
+name: Auto Tag (Reusable)
+
+# Reads version from Cargo.toml or package.json and creates a git tag
+# if one doesn't already exist for that version.
+#
+# Usage from another repo:
+#   uses: tensakulabs/.github/.github/workflows/auto-tag.yml@main
+#   with:
+#     version_file: crates/ccs/Cargo.toml   # or package.json
+
+on:
+  workflow_call:
+    inputs:
+      version_file:
+        description: "Path to Cargo.toml or package.json containing the version"
+        type: string
+        default: Cargo.toml
+      version_prefix:
+        description: "Prefix for the tag (default: v)"
+        type: string
+        default: "v"
+    outputs:
+      tag:
+        description: "The tag that was created or already existed (e.g. v0.3.0)"
+        value: ${{ jobs.tag.outputs.tag }}
+      created:
+        description: "true if the tag was newly created"
+        value: ${{ jobs.tag.outputs.created }}
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    name: Tag if version changed
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      created: ${{ steps.create.outputs.created }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          FILE="${{ inputs.version_file }}"
+          if [[ "$FILE" == *.toml ]]; then
+            VERSION=$(grep '^version' "$FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          else
+            VERSION=$(node -p "require('./$FILE').version")
+          fi
+          TAG="${{ inputs.version_prefix }}${VERSION}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Detected version: $TAG"
+
+      - name: Create tag if missing
+        id: create
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists, skipping"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag "$TAG"
+            git push origin "$TAG"
+            echo "Created and pushed $TAG"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
