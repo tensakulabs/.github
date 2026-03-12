@@ -60,7 +60,7 @@ jobs:
           import os, re, hashlib, urllib.request, json
 
           formula_path = f"Formula/{os.environ['FORMULA_NAME']}.rb"
-          version     = os.environ['VERSION']
+          version     = os.environ['VERSION'].lstrip('v')
           repo        = os.environ['REPO']
           archives    = json.loads(os.environ['ARCHIVES'])
           base_url    = f"https://github.com/{repo}/releases/download/v{version}"
